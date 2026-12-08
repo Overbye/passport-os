@@ -47,8 +47,37 @@ uint32_t s_last_drop_count = 0;
 // 设备侧静音收束:录音中连续 SILENCE_STOP_MS 电平低于阈值就主动结束会话,
 // 让"说完停一会儿"在设备上也能收尾(伴侣/输入法无需参与)。
 static uint64_t s_silence_since_ms = 0;
-static constexpr uint16_t kSilencePeak = 250;      // ≈ -42 dBFS 采样峰值
+static uint64_t s_silence_log_ms = 0;
+// 用块 RMS 而不是峰值:峰值被底噪尖峰(空调、桌面震动、风扇)顶住就永远判不出
+// 静音。阈值也不能写死——安静房间和嘈杂环境差 20 dB 以上,所以按本机底噪自适应:
+// 底噪快速跟随下降、缓慢上升,判定门限 = max(下限, 底噪 × 3)。
+static uint16_t s_noise_floor = 80;                // ≈ -52 dBFS,跨会话保留
+static constexpr uint16_t kSilenceFloorMin = 60;   // 门限下限(≈ -54.7 dBFS)
+static constexpr uint16_t kSilenceFloorMax = 250;  // 底噪上限,防止噪声把门限顶飞(门限最多 750≈-32.8 dBFS)
+static constexpr uint16_t kSilenceRatio = 3;       // 高于底噪 3 倍(≈ +9.5 dB)算有声
 static constexpr uint64_t kSilenceStopMs = 3000;
+static constexpr uint64_t kSilenceLogMs = 500;
+
+static uint16_t silence_threshold(void) {
+    uint32_t thr = (uint32_t)s_noise_floor * kSilenceRatio;
+    if (thr < kSilenceFloorMin) thr = kSilenceFloorMin;
+    if (thr > 0xFFFFu) thr = 0xFFFFu;
+    return (uint16_t)thr;
+}
+
+static void noise_floor_track(uint16_t rms) {
+    // 采集刚起来时会有全零块(I2S 起振/去爆音),不能拿它当底噪,否则门限塌到下限。
+    if (rms == 0) return;
+    if (rms < s_noise_floor) {
+        // 下降快(≈0.8 s):环境变安静时尽快跟上。
+        s_noise_floor = (uint16_t)(s_noise_floor - (s_noise_floor - rms) / 8);
+    } else if (rms < (uint32_t)s_noise_floor * kSilenceRatio) {
+        // 上升慢(≈6.4 s),且只吃"像底噪"的块:说话不会把门限一起抬上去。
+        s_noise_floor = (uint16_t)(s_noise_floor + (rms - s_noise_floor) / 64);
+    }
+    if (s_noise_floor < kSilenceFloorMin) s_noise_floor = kSilenceFloorMin;
+    if (s_noise_floor > kSilenceFloorMax) s_noise_floor = kSilenceFloorMax;
+}
 
 void run_voice_actions(const app_action_t *acts, uint8_t n) {
     for (uint8_t i = 0; i < n; i++) {
@@ -172,7 +201,10 @@ void voice_worker_task(void *arg) {
             if (s_last_tick_ms == 0 || tick_now - s_last_tick_ms >= 100) {
                 s_last_tick_ms = tick_now;
                 if (s_voice_state.state == APP_ST_LISTENING && !s_voice_state.pc_ptt) {
-                    if (audio_streamer_peak() >= kSilencePeak) {
+                    const uint16_t rms = audio_streamer_rms();
+                    const uint16_t thr = silence_threshold();
+                    noise_floor_track(rms);
+                    if (rms >= thr) {
                         s_silence_since_ms = 0;
                     } else if (s_silence_since_ms == 0) {
                         s_silence_since_ms = tick_now;
@@ -182,8 +214,16 @@ void voice_worker_task(void *arg) {
                         sil.type = APP_EV_SILENCE_STOP;
                         app_event_post(&sil);
                     }
+                    if (tick_now - s_silence_log_ms >= kSilenceLogMs) {
+                        s_silence_log_ms = tick_now;
+                        ESP_LOGI(TAG, "SIL rms=%u peak=%u floor=%u thr=%u quiet=%llu ms",
+                                 (unsigned)rms, (unsigned)audio_streamer_peak(),
+                                 (unsigned)s_noise_floor, (unsigned)thr,
+                                 (unsigned long long)(s_silence_since_ms ? tick_now - s_silence_since_ms : 0));
+                    }
                 } else {
                     s_silence_since_ms = 0;
+                    s_silence_log_ms = 0;
                 }
                 app_event_t tick{};
                 tick.type = APP_EV_TICK;
