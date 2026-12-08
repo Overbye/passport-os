@@ -48,6 +48,7 @@ _K_STEP = (
 )
 _K_INDEX_DELTA = (-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
 TAP_HOLD_SEC = 0.05  # injected "tap" stays down this long, like a real key press
+INJECT_GUARD_SEC = 0.5  # ignore our own injected keys for this long afterwards
 
 KEY_MAP = {
     "right-shift": (0xA1, 0x36, False),
@@ -276,6 +277,11 @@ class _PcHotkeyWatcher:
         self._active = False
         self._aborted = False
 
+    def reset(self) -> None:
+        self._down_since = None
+        self._active = False
+        self._aborted = False
+
     def _other_key_down(self) -> bool:
         for vk in range(0x08, 0xDF):
             if vk in self._watch_vks or vk in (0x10, 0x11, 0x12):
@@ -483,6 +489,8 @@ class VoiceEngine:
         self._lease_enabled = lease_enabled
         self._session: VoiceSession | None = None
         self._owns_injection = False
+        # Keys we injected ourselves must never be read back as a user PTT press.
+        self._inject_guard_until = 0.0
         self._output_dir = output_dir or (Path(__file__).resolve().parent.parent / "output")
         self._enabled = True
         self._config = {
@@ -578,6 +586,7 @@ class VoiceEngine:
         if self._owns_injection:
             self._injector.stop()
             self._owns_injection = False
+            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
         self._pc_ptt_session = False
         if self._recording:
             self._recording = False
@@ -819,6 +828,10 @@ class VoiceEngine:
         self._last_pc_ptt_tx = 0.0
 
     def _poll_pc_hotkey(self, now: float, peer: tuple[str, int] | None) -> None:
+        if now < self._inject_guard_until:
+            # Our own injected hotkey is still echoing on the keyboard queue.
+            self._pc_watcher.reset()
+            return
         active = self._pc_watcher.poll(now)
         if active is None or (active and now - self._last_pc_ptt_tx < 0.48):
             return
@@ -908,6 +921,7 @@ class VoiceEngine:
                                 and not self._owns_injection):
                             self._owns_injection = True
                             self._injector.start()
+                            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
                 elif etype == "voice.end":
                     with self._lock:
                         self._finish_recording("语音结束")
@@ -917,6 +931,7 @@ class VoiceEngine:
                 elif etype == "key.action" and ev.get("action") == "enter":
                     if self._config["inject_enabled"]:
                         self._injector.click_enter()
+                        self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
         except Exception:
             pass
 
