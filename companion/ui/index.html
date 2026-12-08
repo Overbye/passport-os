@@ -870,6 +870,13 @@
                 <button id="pcPttSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
               </div>
               <div class="setting-row">
+                <div class="row-label">
+                  <span class="row-title">跟随 OpenLess 设置</span>
+                  <span id="openlessHint" class="row-desc">自动读取它的录音快捷键与录音方式</span>
+                </div>
+                <button id="followOpenlessSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+              <div class="setting-row">
                 <span class="row-title">硬件说话自动唤起输入法</span>
                 <button id="injectSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
               </div>
@@ -1891,6 +1898,13 @@
     $('petDesc').textContent = pet.error ? `提示：${pet.error}` : (!pet.supported ? '仅支持 Windows' : `${rendererTag} · 支持摸头、拖拽、右键切角色`);
   }
 
+  $('followOpenlessSwitch').addEventListener('click', async () => {
+    const next = $('followOpenlessSwitch').getAttribute('aria-checked') !== 'true';
+    $('followOpenlessSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/voice/config', { follow_openless: next });
+    showToast(next ? '已跟随 OpenLess 设置' : '已改为手动配置');
+  });
+
   $('injectSwitch').addEventListener('click', async () => {
     const next = $('injectSwitch').getAttribute('aria-checked') !== 'true';
     $('injectSwitch').setAttribute('aria-checked', String(next));
@@ -2807,6 +2821,15 @@
     // These two used to be hardcoded "on", so a disabled injector looked enabled.
     $('injectSwitch').setAttribute('aria-checked', String(vex.inject_enabled !== false));
     $('pcPttSwitch').setAttribute('aria-checked', String(vex.pc_ptt !== false));
+    // OpenLess follow mode: one place to configure, the rest mirrors it.
+    const follow = vex.follow_openless !== false;
+    const ol = vex.openless || {};
+    $('followOpenlessSwitch').setAttribute('aria-checked', String(follow));
+    $('openlessHint').textContent = !follow ? '手动配置快捷键与注入方式'
+      : ol.found ? `已同步：${ol.hotkey_key} · ${ol.raw_mode || ol.hotkey_mode}`
+      : '未找到 OpenLess 配置，暂用手动设置';
+    $('hotkeySelect').disabled = follow && ol.found;
+    $('pttModeSeg').querySelectorAll('button').forEach((b) => { b.disabled = follow && Boolean(ol.found); });
     const otherMic = !am.manual_active && (bgActive || v.recording);
     $('bgMicTestBtn').textContent = am.manual_active ? '结束手动收音' : otherMic ? '正在收音' : '开启设备麦克风';
     $('bgMicTestBtn').disabled = micButtonBusy || (!am.manual_active && (!voiceReady || otherMic));

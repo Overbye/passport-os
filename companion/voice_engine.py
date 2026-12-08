@@ -249,6 +249,10 @@ class _KeyInjector:
         _send_key_vk(vk, scan, ext, False)
         _send_key_vk(vk, scan, ext, True)
 
+    def tap(self) -> None:
+        """One short press, independent of the configured mode."""
+        self._tap_once()
+
     def _tap_once(self) -> None:
         # Keep the key held for a few ms. An instantaneous down+up is dropped by
         # some apps' hotkey handlers, which then only ever see the "start" press.
@@ -491,6 +495,8 @@ class VoiceEngine:
         self._owns_injection = False
         # Keys we injected ourselves must never be read back as a user PTT press.
         self._inject_guard_until = 0.0
+        # Device decided this gesture was a tap: close the held key and toggle at end.
+        self._latch_session = False
         self._output_dir = output_dir or (Path(__file__).resolve().parent.parent / "output")
         self._enabled = True
         self._config = {
@@ -587,6 +593,12 @@ class VoiceEngine:
             self._injector.stop()
             self._owns_injection = False
             self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
+        elif self._latch_session:
+            # AUTO short press: the target app was toggled on by a tap, so a second
+            # tap is what ends it.
+            self._injector.tap()
+            self._latch_session = False
+            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
         self._pc_ptt_session = False
         if self._recording:
             self._recording = False
@@ -643,6 +655,7 @@ class VoiceEngine:
                 self._injector.set_config(str(self._config["hotkey_key"]), str(self._config["hotkey_mode"]))
             if changed & {"hotkey_key", "pc_ptt"}:
                 self._release_pc_key()
+                self._latch_session = False
                 self._pc_watcher.set_spec(str(self._config["hotkey_key"]))
             if "audio_device" in changed:
                 if self._sink is not None:
@@ -921,6 +934,15 @@ class VoiceEngine:
                                 and not self._owns_injection):
                             self._owns_injection = True
                             self._injector.start()
+                            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
+                elif etype == "voice.latch":
+                    # AUTO mode: the device decided this was a short press. Release
+                    # the held key now so the target app sees a tap, not a hold.
+                    with self._lock:
+                        if self._owns_injection:
+                            self._injector.stop()
+                            self._owns_injection = False
+                            self._latch_session = True
                             self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
                 elif etype == "voice.end":
                     with self._lock:

@@ -29,6 +29,7 @@ from muse_hub import (
     discover_lan_adapters,
     probe_local_proxy_ports,
 )
+import openless_sync
 from portrait_encoder import (
     encode_pt35_mono,
     encode_pt37_rgb565,
@@ -99,6 +100,7 @@ def _load_config() -> dict[str, Any]:
             "auto_capsule": True,
             "auto_virtual_mic": True,
             "ignore_system_settings": True,
+            "follow_openless": True,
         },
     }
     with _CONFIG_LOCK:
@@ -229,6 +231,9 @@ class StudioBackend:
         self.voice = VoiceEngine(voice_session=self.device.voice_session,
                                  lease_enabled=self.device.set_voice_enabled)
         self.voice.update_config(self.cfg["voice"])
+        self._openless_info: dict[str, Any] = {"found": False}
+        self._openless_ts = 0.0
+        self._apply_openless_settings()
         self._auto_wake = threading.Event()
         self.mic_monitor = WindowsMicMonitor(
             ignore_system_settings=bool(self.cfg["voice"].get("ignore_system_settings", True)),
@@ -662,6 +667,13 @@ class StudioBackend:
             self._muse_sync_stop.wait(1.5)
 
     def state_payload(self) -> dict[str, Any]:
+        now = time.monotonic()
+        if now - self._openless_ts >= 5.0:
+            self._openless_ts = now
+            try:
+                self._apply_openless_settings()
+            except Exception as exc:  # never let a third-party config break /api/state
+                _log_warning(f"openless sync failed: {exc}")
         adapters = discover_lan_adapters()
         dev = self.device.snapshot()
         lan_ip = self._select_best_lan_ip(adapters, str(dev.get("ip") or ""))
@@ -685,6 +697,8 @@ class StudioBackend:
                 "ignore_system_settings": bool(self.cfg["voice"].get("ignore_system_settings", True)),
                 "inject_enabled": bool(self.cfg["voice"].get("inject_enabled", True)),
                 "pc_ptt": bool(self.cfg["voice"].get("pc_ptt", True)),
+                "follow_openless": bool(self.cfg["voice"].get("follow_openless", True)),
+                "openless": dict(self._openless_info),
             },
             "muse_monitor": self.muse_monitor.snapshot(),
             "muse_cfg": {
@@ -730,6 +744,24 @@ class StudioBackend:
             if reply.get("ok") and level:
                 self._audible_volume[peer] = level
             return reply
+
+    def _apply_openless_settings(self) -> None:
+        """Mirror OpenLess's dictation hotkey/mode so the user configures it once."""
+        if not bool(self.cfg["voice"].get("follow_openless", True)):
+            self._openless_info = {"found": False, "follow": False}
+            return
+        info = openless_sync.read_voice_settings()
+        if not info:
+            self._openless_info = {"found": False, "follow": True}
+            return
+        self._openless_info = {"follow": True, **info}
+        patch: dict[str, Any] = {}
+        if self.cfg["voice"].get("hotkey_key") != info["hotkey_key"]:
+            patch["hotkey_key"] = info["hotkey_key"]
+        if self.cfg["voice"].get("hotkey_mode") != info["hotkey_mode"]:
+            patch["hotkey_mode"] = info["hotkey_mode"]
+        if patch:
+            self.save_voice_config(patch)
 
     def save_voice_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         updated = self.voice.update_config(patch)
