@@ -51,6 +51,12 @@ run_firmware_checks() (
     install -m 0644 \
         "${validation_build_dir}/FoloToy-AI-Passport-full.bin" \
         "${repo_root}/build/FoloToy-AI-Passport-full.bin"
+    # 应用镜像单独留一份：只写 0x10000 时可保留 Wi-Fi、配对和资料。
+    if [ -f "${validation_build_dir}/passport-os.bin" ]; then
+        install -m 0644 \
+            "${validation_build_dir}/passport-os.bin" \
+            "${repo_root}/build/passport-os.bin"
+    fi
     echo "Firmware build: PASS"
 )
 
