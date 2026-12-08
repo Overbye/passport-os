@@ -154,6 +154,26 @@ class MicWakeTests(unittest.TestCase):
         self.assertIsNone(watcher.poll(1.0))
         self.assertIs(watcher.poll(1.07), True)
 
+    def test_voice_latch_releases_the_key_and_taps_once_when_the_session_ends(self):
+        engine = self.studio.voice
+        engine._enabled = True
+        engine._config['inject_enabled'] = True
+        engine._injector = mock.Mock()
+        engine._recording = True
+        engine._owns_injection = True
+        engine._handle_event(b'{"type":"voice.latch"}\n')
+        self.assertTrue(engine._latch_session)
+        self.assertFalse(engine._owns_injection)
+        engine._injector.stop.assert_called_once_with()
+        engine._injector.tap.assert_not_called()
+        engine._handle_event(b'{"type":"voice.end"}\n')
+        engine._injector.tap.assert_called_once_with()
+        self.assertFalse(engine._latch_session)
+        self.assertFalse(engine._recording)
+
+    def test_test_backends_do_not_read_the_real_openless_config(self):
+        self.assertEqual(self.studio._openless_info, {'found': False, 'follow': False})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -233,7 +233,6 @@ class StudioBackend:
         self.voice.update_config(self.cfg["voice"])
         self._openless_info: dict[str, Any] = {"found": False}
         self._openless_ts = 0.0
-        self._apply_openless_settings()
         self._auto_wake = threading.Event()
         self.mic_monitor = WindowsMicMonitor(
             ignore_system_settings=bool(self.cfg["voice"].get("ignore_system_settings", True)),
@@ -277,6 +276,8 @@ class StudioBackend:
         }
         self._muse_diag_running = False
         self._last_muse_sync_attempt = 0.0
+        # 依赖 _auto_lock / _bg_hotkey_* 已就绪（save_voice_config 会清热键锁存）。
+        self._apply_openless_settings()
         self.voice.set_pc_ptt_callback(self._on_pc_hotkey_ptt)
 
         if start_background:
@@ -747,6 +748,10 @@ class StudioBackend:
 
     def _apply_openless_settings(self) -> None:
         """Mirror OpenLess's dictation hotkey/mode so the user configures it once."""
+        # 单元测试构建的临时后端不读真实 OpenLess 配置，避免测试受本机环境影响。
+        if not self._start_background:
+            self._openless_info = {"found": False, "follow": False}
+            return
         if not bool(self.cfg["voice"].get("follow_openless", True)):
             self._openless_info = {"found": False, "follow": False}
             return
