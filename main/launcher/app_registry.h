@@ -62,6 +62,8 @@ void app_registry_log_display_state(void);
 // 活动(app 活动)续期:非按键驱动的应用(如声控游戏)在持续运行时调用,
 // 抑制息屏计时。只刷新计时,不会点亮已熄灭的屏幕。
 void app_registry_keep_awake(void);
+// 后台任务请求点亮屏幕(不切前台应用);实际唤醒由 app_registry_tick 持锁完成。
+void app_registry_request_wake(void);
 // Caller holds LVGL lock. Wake without switching apps; false during handoff.
 bool app_registry_wake_for_notice(void);
 // Caller holds LVGL lock. Never wait for the lifecycle lock or seize audio.

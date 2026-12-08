@@ -198,6 +198,8 @@ void show_clean_launch_notice(passport_app_id_t id);
 
 // 息屏与背光管理
 std::atomic<bool> s_screen_on{true};
+// 后台任务(语音)请求点亮屏幕:只置标志,真正上电在 tick 里持锁完成。
+std::atomic<bool> s_wake_requested{false};
 std::atomic<passport_app_id_t> s_pending_target{APP_ID_COUNT};
 
 // Caller holds the lifecycle lock. A pending exit still goes through orderly
@@ -761,6 +763,21 @@ void app_registry_tick(void) {
         bsp_lvgl_unlock();
     }
 
+    // 电脑热键开麦时点亮屏幕:让用户看到"正在录音",否则设备熄屏后毫无反馈。
+    if (s_wake_requested.load(std::memory_order_acquire) &&
+        !s_screen_on.load(std::memory_order_acquire)) {
+        if (bsp_lvgl_lock(200)) {
+            const bool woke = app_registry_wake_for_notice();
+            bsp_lvgl_unlock();
+            if (woke) {
+                s_wake_requested.store(false, std::memory_order_release);
+                ESP_LOGI(TAG, "Screen woken for PC dictation");
+            }
+        }
+    } else if (s_screen_on.load(std::memory_order_acquire)) {
+        s_wake_requested.store(false, std::memory_order_release);
+    }
+
     const uint16_t timeout = s_screen_timeout_seconds.load(std::memory_order_acquire);
     if (!timeout || !s_screen_on.load(std::memory_order_acquire)) return;
 
@@ -786,6 +803,10 @@ void app_registry_tick(void) {
             ESP_LOGI(TAG, "Screen blanked after %u seconds", (unsigned)timeout);
         }
     }
+}
+
+void app_registry_request_wake(void) {
+    s_wake_requested.store(true, std::memory_order_release);
 }
 
 void app_registry_keep_awake(void) {

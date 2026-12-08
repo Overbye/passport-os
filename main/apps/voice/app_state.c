@@ -35,6 +35,8 @@ static bool start_voice(app_state_t *s, uint64_t now, bool from_pc, app_action_t
     s->pc_ptt = from_pc;
     s->pc_ptt_ms = now;
     s->toast_until_ms = 0;
+    // 电脑热键开麦时点亮屏幕:否则设备熄屏后用户完全看不到"正在录音"。
+    if (from_pc) emit(out, n, APP_ACT_UI_SCREEN_ON);
     emit(out, n, APP_ACT_SEND_VOICE_START);
     emit(out, n, APP_ACT_STREAM_START);
     return true;

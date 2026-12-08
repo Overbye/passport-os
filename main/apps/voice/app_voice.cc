@@ -89,9 +89,12 @@ void run_voice_actions(const app_action_t *acts, uint8_t n) {
         case APP_ACT_NONE:
         case APP_ACT_UI_REFRESH:
         case APP_ACT_UI_SCREEN_OFF:
-        case APP_ACT_UI_SCREEN_ON:
         case APP_ACT_UI_PANEL_OFF:
         case APP_ACT_UI_PANEL_ON:
+            break;
+        case APP_ACT_UI_SCREEN_ON:
+            // 只置标志:真正上电/开背光由 app_registry_tick 持 LVGL 锁完成。
+            app_registry_request_wake();
             break;
         case APP_ACT_SEND_VOICE_START:
             len = app_protocol_voice_start(buf, sizeof(buf), "ima_adpcm");
@@ -224,6 +227,10 @@ void voice_worker_task(void *arg) {
                 } else {
                     s_silence_since_ms = 0;
                     s_silence_log_ms = 0;
+                }
+                if (s_voice_state.state == APP_ST_LISTENING) {
+                    // 录音期间续期息屏计时,避免长句说到一半屏幕熄掉。
+                    app_registry_keep_awake();
                 }
                 app_event_t tick{};
                 tick.type = APP_EV_TICK;

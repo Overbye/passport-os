@@ -23,8 +23,10 @@ static void tick(uint64_t now) {
     app_state_reduce(&s,&e,now,actions,&count);
 }
 static void assert_started(void) {
-    assert(s.state==APP_ST_LISTENING && count==2);
-    assert(actions[0].type==APP_ACT_SEND_VOICE_START && actions[1].type==APP_ACT_STREAM_START);
+    // 电脑热键开麦:先请求点亮屏幕(熄屏时用户才有"正在录音"的反馈),再开流。
+    assert(s.state==APP_ST_LISTENING && count==3);
+    assert(actions[0].type==APP_ACT_UI_SCREEN_ON);
+    assert(actions[1].type==APP_ACT_SEND_VOICE_START && actions[2].type==APP_ACT_STREAM_START);
 }
 static void assert_stopped(void) {
     assert(s.state==APP_ST_READY && count==2 && !s.pc_ptt);
