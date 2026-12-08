@@ -43,20 +43,27 @@ class MicWakeTests(unittest.TestCase):
         self.assertIs(self.dev.rpc.call_args.args[1]['active'], False)
         self.engine.send_external_ptt.assert_not_called()
 
-    def test_manual_in_voice_uses_foreground_and_waits_for_windows_to_finish(self):
+    def test_manual_in_voice_uses_foreground(self):
         self.status['status'] = {'app': 2, 'bg_mic_ready': False}
         self.assertTrue(self.studio.set_manual_bg_mic(True)['ok'])
         self.engine.send_external_ptt.assert_called_once_with(True)
         self.apps.append('call.exe')
         state = self.studio.set_manual_bg_mic(False)['state']
-        self.assertTrue(state['active'])
+        # voice_ptt 只由热键/手动驱动:"某个 App 占用麦克风"不能把它续下去,
+        # 否则输入法一直挂着麦克风就会把设备钉在无限录音里。
+        self.assertFalse(state['active'])
         self.assertEqual(state['reason'], 'windows_app')
         self.assertFalse(state['manual_active'])
-        self.apps.clear()
-        self.studio._last_capture_ts -= 1
-        self.assertFalse(self.studio._sync_pc_mic()['active'])
-        self.assertEqual(self.engine.send_external_ptt.call_args_list, [mock.call(True), mock.call(False), mock.call(False)])
+        self.engine.send_external_ptt.assert_called_with(False)
         self.dev.rpc.assert_not_called()
+
+    def test_windows_mic_demand_still_opens_bg_mic_outside_the_voice_app(self):
+        self.status['status'] = {'app': 0, 'bg_mic_ready': True}
+        self.apps.append('call.exe')
+        state = self.studio._sync_pc_mic()
+        self.assertTrue(state['active'])
+        self.assertEqual(state['mode'], 'bg_mic')
+        self.assertEqual(state['reason'], 'windows_app')
 
     def test_manual_does_not_survive_disconnection_or_transfer_to_a_different_device(self):
         self.assertTrue(self.studio.set_manual_bg_mic(True)['ok'])

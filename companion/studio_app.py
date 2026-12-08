@@ -506,8 +506,16 @@ class StudioBackend:
         # 「设备静音收束 → 伴侣重开 → 输入法继续收音频」的自激环路
         # （实测静音结束 143 ms 就重开，设备一直"正在传音"，上键也停不下来）。
         # 所以设备会话收尾时先解除武装，必须等麦克风占用真正归零一次才允许自动再开。
+        with self._auto_lock:
+            if self._hotkey_is_tap():
+                hotkey = self._bg_hotkey_held
+            else:
+                hotkey = self._bg_hotkey_held and now - self._bg_hotkey_ts < 2.0
+            previous_error = self._auto_mic_state["last_error"]
         recording = bool(voice.get("recording"))
-        if self._prev_recording and not recording and not self._owned_mode:
+        # 会话收尾时热键已松开 → 后续"某个 App 占用麦克风"是我们自己喂出来的回声,
+        # 解除武装,必须等占用真正归零一次才允许自动再开。
+        if self._prev_recording and not recording and not hotkey:
             self._demand_armed = False
         self._prev_recording = recording
         if not apps:
@@ -516,12 +524,6 @@ class StudioBackend:
             self._last_capture_ts = now
         windows_demand = (auto_enabled and self._demand_armed
                           and (bool(apps) or (self._last_capture_ts > 0 and now - self._last_capture_ts < 0.6)))
-        with self._auto_lock:
-            if self._hotkey_is_tap():
-                hotkey = self._bg_hotkey_held
-            else:
-                hotkey = self._bg_hotkey_held and now - self._bg_hotkey_ts < 2.0
-            previous_error = self._auto_mic_state["last_error"]
         session = self.device.voice_session()
         if self._manual_session is not session or not dev["online"] or not voice["enabled"]:
             self._manual_session = None
@@ -544,7 +546,12 @@ class StudioBackend:
         route, error = "", ""
         if reason and not self._auto_stop:
             route, error = self._pc_mic_route(dev, voice)
-            if not error and (session is None or (manual_start and self._manual_session is not session)):
+            # "某个 App 占用麦克风"不等于"用户按住了热键":voice_ptt 只由 hotkey/manual
+            # 驱动。否则 OpenLess 一直挂着麦克风就会把设备钉在无限录音里(实测 115 s 不停,
+            # 屏幕永远不熄)。
+            if route == "voice_ptt" and reason == "windows_app":
+                route, error = "", ""
+            if route and not error and (session is None or (manual_start and self._manual_session is not session)):
                 route, error = "", "voice_pairing_required"
 
         if self._owned_mode and (self._owned_mode != route or self._owned_session is not session):
