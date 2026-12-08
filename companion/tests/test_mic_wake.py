@@ -140,5 +140,20 @@ class MicWakeTests(unittest.TestCase):
         self.assertEqual(self.engine.send_external_ptt.call_args_list, [mock.call(True), mock.call(False), mock.call(False)])
 
 
+    def test_tap_mode_latches_until_the_next_press(self):
+        self.studio.cfg['voice']['hotkey_mode'] = 'tap'
+        self.studio._on_pc_hotkey_ptt(True)
+        self.assertEqual(self.studio._sync_pc_mic()['mode'], 'bg_mic')
+        self.studio._on_pc_hotkey_ptt(False)  # release must not end a latched session
+        self.assertTrue(self.studio._sync_pc_mic()['active'])
+        self.studio._on_pc_hotkey_ptt(True)   # second press stops it
+        self.assertFalse(self.studio._sync_pc_mic()['active'])
+
+    def test_single_key_hotkey_accepts_a_quick_tap(self):
+        watcher = _PcHotkeyWatcher('f9', lambda vk: vk == 0x78)
+        self.assertIsNone(watcher.poll(1.0))
+        self.assertIs(watcher.poll(1.07), True)
+
+
 if __name__ == '__main__':
     unittest.main()

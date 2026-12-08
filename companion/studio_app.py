@@ -407,11 +407,26 @@ class StudioBackend:
         self.telemetry.flush()
         self.pet.stop()
 
+    def _hotkey_is_tap(self) -> bool:
+        return str(self.cfg["voice"].get("hotkey_mode") or "hold") == "tap"
+
     def _on_pc_hotkey_ptt(self, active: bool) -> None:
+        # hold mode: press starts, release stops.
+        # tap mode: press latches the mic on, the next press latches it off (release ignored).
         with self._auto_lock:
-            self._bg_hotkey_held = bool(active)
-            self._bg_hotkey_ts = time.monotonic() if active else 0.0
+            if self._hotkey_is_tap():
+                if active:
+                    self._bg_hotkey_held = not self._bg_hotkey_held
+                    self._bg_hotkey_ts = time.monotonic() if self._bg_hotkey_held else 0.0
+            else:
+                self._bg_hotkey_held = bool(active)
+                self._bg_hotkey_ts = time.monotonic() if active else 0.0
         self._auto_wake.set()
+
+    def _clear_hotkey_latch(self) -> None:
+        with self._auto_lock:
+            self._bg_hotkey_held = False
+            self._bg_hotkey_ts = 0.0
 
     def auto_mic_snapshot(self) -> dict[str, Any]:
         with self._auto_lock:
@@ -478,7 +493,10 @@ class StudioBackend:
             self._last_capture_ts = now
         windows_demand = auto_enabled and (bool(apps) or (self._last_capture_ts > 0 and now - self._last_capture_ts < 0.6))
         with self._auto_lock:
-            hotkey = self._bg_hotkey_held and now - self._bg_hotkey_ts < 2.0
+            if self._hotkey_is_tap():
+                hotkey = self._bg_hotkey_held
+            else:
+                hotkey = self._bg_hotkey_held and now - self._bg_hotkey_ts < 2.0
             previous_error = self._auto_mic_state["last_error"]
         dev = self.device.snapshot()
         voice = self.voice.snapshot()
@@ -665,6 +683,8 @@ class StudioBackend:
             "voice_extra": {
                 "auto_virtual_mic": bool(self.cfg["voice"].get("auto_virtual_mic", True)),
                 "ignore_system_settings": bool(self.cfg["voice"].get("ignore_system_settings", True)),
+                "inject_enabled": bool(self.cfg["voice"].get("inject_enabled", True)),
+                "pc_ptt": bool(self.cfg["voice"].get("pc_ptt", True)),
             },
             "muse_monitor": self.muse_monitor.snapshot(),
             "muse_cfg": {
@@ -721,6 +741,8 @@ class StudioBackend:
         if "ignore_system_settings" in patch:
             self.mic_monitor.set_ignore_system_settings(bool(patch["ignore_system_settings"]))
         self.cfg["voice"] = updated
+        if {"hotkey_mode", "hotkey_key"} & set(patch):
+            self._clear_hotkey_latch()
         _save_config(self.cfg)
         return {"ok": True, "config": updated}
 

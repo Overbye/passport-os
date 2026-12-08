@@ -47,6 +47,7 @@ _K_STEP = (
     15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 )
 _K_INDEX_DELTA = (-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
+TAP_HOLD_SEC = 0.05  # injected "tap" stays down this long, like a real key press
 
 KEY_MAP = {
     "right-shift": (0xA1, 0x36, False),
@@ -248,8 +249,11 @@ class _KeyInjector:
         _send_key_vk(vk, scan, ext, True)
 
     def _tap_once(self) -> None:
+        # Keep the key held for a few ms. An instantaneous down+up is dropped by
+        # some apps' hotkey handlers, which then only ever see the "start" press.
         for _, vk, scan, ext in self._keys:
             _send_key_vk(vk, scan, ext, False)
+        time.sleep(TAP_HOLD_SEC)
         for _, vk, scan, ext in reversed(self._keys):
             _send_key_vk(vk, scan, ext, True)
 
@@ -296,7 +300,10 @@ class _PcHotkeyWatcher:
         if not self._active and self._other_key_down():
             self._aborted = True
             return None
-        if now - self._down_since >= 0.12:
+        # Single-key hotkeys need a lower threshold: a quick tap can be shorter
+        # than 120 ms, and the poll loop may only sample it once.
+        threshold = 0.06 if len(self._watch_vks) <= 1 else 0.12
+        if now - self._down_since >= threshold:
             self._active = True
             return True
         return None

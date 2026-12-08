@@ -2802,6 +2802,9 @@
 
     $('autoVirtualMicSwitch').setAttribute('aria-checked', String(vex.auto_virtual_mic !== false));
     $('ignoreSysSettingsSwitch').setAttribute('aria-checked', String(vex.ignore_system_settings !== false));
+    // These two used to be hardcoded "on", so a disabled injector looked enabled.
+    $('injectSwitch').setAttribute('aria-checked', String(vex.inject_enabled !== false));
+    $('pcPttSwitch').setAttribute('aria-checked', String(vex.pc_ptt !== false));
     const otherMic = !am.manual_active && (bgActive || v.recording);
     $('bgMicTestBtn').textContent = am.manual_active ? '结束手动收音' : otherMic ? '正在收音' : '开启设备麦克风';
     $('bgMicTestBtn').disabled = micButtonBusy || (!am.manual_active && (!voiceReady || otherMic));
@@ -2860,6 +2863,13 @@
     }
     for (const b of $('pttModeSeg').querySelectorAll('button')) {
       b.classList.toggle('active', b.dataset.pmode === (v.config?.hotkey_mode || 'hold'));
+    }
+    // Restore the saved hotkey; without this the select falls back to the first
+    // option (right-shift) on every reload, making a saved F9 look reverted.
+    const desiredHotkey = (v.config && v.config.hotkey_key) || 'right-shift';
+    if (document.activeElement !== $('hotkeySelect') && $('hotkeySelect').value !== desiredHotkey) {
+      const hasOption = Array.from($('hotkeySelect').options).some((o) => o.value === desiredHotkey);
+      if (hasOption) $('hotkeySelect').value = desiredHotkey;
     }
     const desiredDev = (v.config && v.config.audio_device) || 'CABLE Input';
     if (document.activeElement !== $('cableSelect') && $('cableSelect').options.length > 0) {
