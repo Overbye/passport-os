@@ -44,6 +44,12 @@ uint32_t s_last_drop_count = 0;
 // 天气/时间/上传全断,退出还要重连。现在 Wi-Fi 常驻,语音只是多占一个 UDP 端口。
 // 详见 docs/voice-udp-channel.md。
 
+// 设备侧静音收束:录音中连续 SILENCE_STOP_MS 电平低于阈值就主动结束会话,
+// 让"说完停一会儿"在设备上也能收尾(伴侣/输入法无需参与)。
+static uint64_t s_silence_since_ms = 0;
+static constexpr uint16_t kSilencePeak = 250;      // ≈ -42 dBFS 采样峰值
+static constexpr uint64_t kSilenceStopMs = 3000;
+
 void run_voice_actions(const app_action_t *acts, uint8_t n) {
     for (uint8_t i = 0; i < n; i++) {
         const app_action_t *a = &acts[i];
@@ -60,6 +66,10 @@ void run_voice_actions(const app_action_t *acts, uint8_t n) {
             break;
         case APP_ACT_SEND_VOICE_START:
             len = app_protocol_voice_start(buf, sizeof(buf), "ima_adpcm");
+            udp_audio_notify_event_blocking(buf, len, 100);
+            break;
+        case APP_ACT_SEND_VOICE_LATCH:
+            len = app_protocol_voice_latch(buf, sizeof(buf));
             udp_audio_notify_event_blocking(buf, len, 100);
             break;
         case APP_ACT_SEND_VOICE_END:
@@ -149,6 +159,7 @@ void voice_worker_task(void *arg) {
         if (xQueueReceive((QueueHandle_t)app_events_queue(), &ev, pdMS_TO_TICKS(50)) == pdTRUE) {
             uint64_t now_ms = esp_timer_get_time() / 1000;
             s_voice_state.tap_mode = settings_get_voice_tap();
+            s_voice_state.voice_mode = settings_get_voice_mode();
             app_state_reduce(&s_voice_state, &ev, now_ms, acts, &act_n);
             if (act_n > 0) {
                 run_voice_actions(acts, act_n);
@@ -160,6 +171,20 @@ void voice_worker_task(void *arg) {
             uint64_t tick_now = esp_timer_get_time() / 1000;
             if (s_last_tick_ms == 0 || tick_now - s_last_tick_ms >= 100) {
                 s_last_tick_ms = tick_now;
+                if (s_voice_state.state == APP_ST_LISTENING && !s_voice_state.pc_ptt) {
+                    if (audio_streamer_peak() >= kSilencePeak) {
+                        s_silence_since_ms = 0;
+                    } else if (s_silence_since_ms == 0) {
+                        s_silence_since_ms = tick_now;
+                    } else if (tick_now - s_silence_since_ms >= kSilenceStopMs) {
+                        s_silence_since_ms = 0;
+                        app_event_t sil = {};
+                        sil.type = APP_EV_SILENCE_STOP;
+                        app_event_post(&sil);
+                    }
+                } else {
+                    s_silence_since_ms = 0;
+                }
                 app_event_t tick{};
                 tick.type = APP_EV_TICK;
                 app_state_reduce(&s_voice_state, &tick, tick_now, acts, &act_n);
@@ -194,6 +219,7 @@ void voice_worker_task(void *arg) {
             last_state = s_voice_state.state;
 
             s_voice_state.tap_mode = settings_get_voice_tap();
+            s_voice_state.voice_mode = settings_get_voice_mode();
             app_ui_snapshot_t snap;
             app_state_snapshot(&s_voice_state, now_ms, &snap);
 
