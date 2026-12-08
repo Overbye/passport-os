@@ -86,7 +86,9 @@ void app_state_reduce(app_state_t *s, const app_event_t *ev, uint64_t now, app_a
     case APP_EV_KEY_PRESS:
         // ADC guard rejects cross-key ghosts. A fresh press is required after failures.
         if (ev->u.key.btn != APP_BTN_UP || ev->u.key.mv > UP_PRESS_MAX_MV || s->tap_key_down) break;
-        if (s->state == APP_ST_LISTENING && s->session_tap) {
+        if (s->state == APP_ST_LISTENING && (s->session_tap || s->pc_ptt)) {
+            // 设备上键永远能收尾：连电脑热键驱动的会话也留一个手动出口，
+            // 否则伴侣一旦异常，设备会一直“正在传音”而按键停不下来。
             s->tap_key_down = true;
             end_voice(s, now, false, out, n);
         } else if (start_voice(s, now, false, out, n)) {

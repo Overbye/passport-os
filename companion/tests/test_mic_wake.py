@@ -174,6 +174,33 @@ class MicWakeTests(unittest.TestCase):
     def test_test_backends_do_not_read_the_real_openless_config(self):
         self.assertEqual(self.studio._openless_info, {'found': False, 'follow': False})
 
+    def _voice_state(self, recording):
+        return mock.Mock(return_value={**self.wave, 'recording': recording})
+
+    def test_device_session_is_not_hijacked_by_windows_mic_demand(self):
+        # 设备自己正在收音时，OpenLess 占用麦克风是结果不是需求，伴侣不该再认领一路。
+        self.studio.voice.snapshot = self._voice_state(True)
+        self.studio.mic_monitor.snapshot = lambda: {'apps': ['OpenLess']}
+        state = self.studio._sync_pc_mic()
+        self.assertFalse(state['active'])
+        self.assertIsNone(self.dev.rpc.call_args)
+        self.assertEqual(self.studio._owned_mode, '')
+
+    def test_device_session_end_keeps_auto_mic_disarmed_until_the_mic_is_released(self):
+        self.studio.voice.snapshot = self._voice_state(True)
+        self.studio.mic_monitor.snapshot = lambda: {'apps': ['OpenLess']}
+        self.studio._sync_pc_mic()
+        # 设备静音收束：会话结束，但 OpenLess 还占着麦克风。
+        self.studio.voice.snapshot = self._voice_state(False)
+        state = self.studio._sync_pc_mic()
+        self.assertFalse(state['active'])
+        self.assertIsNone(self.dev.rpc.call_args)
+        self.assertFalse(self.studio._demand_armed)
+        # 麦克风占用真正归零之后才重新允许自动开麦。
+        self.studio.mic_monitor.snapshot = lambda: {'apps': []}
+        self.studio._sync_pc_mic()
+        self.assertTrue(self.studio._demand_armed)
+
 
 if __name__ == '__main__':
     unittest.main()

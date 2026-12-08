@@ -258,6 +258,9 @@ class StudioBackend:
         self._mic_retry_route = ""
         self._mic_next_command = 0.0
         self._last_capture_ts = 0.0
+        # 见 _sync_pc_mic:设备会话收尾后要解除"按麦克风占用自动开麦"的武装,避免自激。
+        self._demand_armed = True
+        self._prev_recording = False
         self._auto_mic_state: dict[str, Any] = {
             "active": False,
             "mode": "idle",
@@ -495,17 +498,30 @@ class StudioBackend:
         now = time.monotonic()
         auto_enabled = self.cfg["voice"].get("auto_virtual_mic", True)
         apps = list(self.mic_monitor.snapshot().get("apps") or []) if auto_enabled else []
+        dev = self.device.snapshot()
+        voice = self.voice.snapshot()
+        # 设备自己开的会话刚收尾时，Windows 侧"某个 App 正在用麦克风"其实是我们刚喂给
+        # 它的回声：OpenLess 的麦克风是因为我们注入了热键才打开的。若据此立刻再开一路
+        # pc.ptt，伴侣会重新注入热键把 OpenLess 又打开，形成
+        # 「设备静音收束 → 伴侣重开 → 输入法继续收音频」的自激环路
+        # （实测静音结束 143 ms 就重开，设备一直"正在传音"，上键也停不下来）。
+        # 所以设备会话收尾时先解除武装，必须等麦克风占用真正归零一次才允许自动再开。
+        recording = bool(voice.get("recording"))
+        if self._prev_recording and not recording and not self._owned_mode:
+            self._demand_armed = False
+        self._prev_recording = recording
+        if not apps:
+            self._demand_armed = True
         if apps:
             self._last_capture_ts = now
-        windows_demand = auto_enabled and (bool(apps) or (self._last_capture_ts > 0 and now - self._last_capture_ts < 0.6))
+        windows_demand = (auto_enabled and self._demand_armed
+                          and (bool(apps) or (self._last_capture_ts > 0 and now - self._last_capture_ts < 0.6)))
         with self._auto_lock:
             if self._hotkey_is_tap():
                 hotkey = self._bg_hotkey_held
             else:
                 hotkey = self._bg_hotkey_held and now - self._bg_hotkey_ts < 2.0
             previous_error = self._auto_mic_state["last_error"]
-        dev = self.device.snapshot()
-        voice = self.voice.snapshot()
         session = self.device.voice_session()
         if self._manual_session is not session or not dev["online"] or not voice["enabled"]:
             self._manual_session = None
@@ -518,6 +534,11 @@ class StudioBackend:
         elif voice.get("loopback_active"):
             reason = "loopback"
         else:
+            reason = ""
+
+        # 设备自己正在收音时，音频已经在往虚拟声卡送，"某个 App 在用麦克风"是结果不是
+        # 需求。此时若再认领一路会话，伴侣就会在设备收尾后又把热键注回去。
+        if reason == "windows_app" and recording and not self._owned_mode:
             reason = ""
 
         route, error = "", ""
